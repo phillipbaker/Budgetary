@@ -185,7 +185,7 @@ public final class BudgetPresentationMapper {
     func mapAssigned(for category: CategoryRow) -> [MonthYear: CategoryAssignedPresentation] {
         return category.assigned.mapValues { assigned in
             CategoryAssignedPresentation(
-                assignedThisMonth: assigned.assignedThisMonth.formatted(.currency(code: "GBP")),
+                assignedThisMonth: assigned.assignedThisMonth,
                 assignedLastMonth: assigned.assignedLastMonth.formatted(.currency(code: "GBP")),
                 averageAssigned: assigned.averageAssigned.formatted(.currency(code: "GBP")),
                 spentLastMonth: assigned.spentLastMonth.formatted(.currency(code: "GBP")),
@@ -325,7 +325,7 @@ public final class BudgetPresentationMapper {
     func mapCreditCardAssigned(for creditCardPayment: CreditCardPaymentRow) -> [MonthYear: CreditCardAssignedPresentation] {
         return creditCardPayment.assigned.mapValues {
             CreditCardAssignedPresentation(
-                assignedThisMonth: $0.assignedThisMonth.formatted(.currency(code: "GBP")),
+                assignedThisMonth: $0.assignedThisMonth,
                 assignedLastMonth: $0.assignedLastMonth.formatted(.currency(code: "GBP")),
                 averageAssigned: $0.averageAssigned.formatted(.currency(code: "GBP")),
                 paidLastMonth: $0.paidLastMonth.formatted(.currency(code: "GBP")),

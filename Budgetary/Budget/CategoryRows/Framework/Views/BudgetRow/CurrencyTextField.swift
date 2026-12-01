@@ -106,11 +106,8 @@ struct CurrencyTextField: UIViewRepresentable {
     func updateUIView(_ uiView: UITextField, context: Context) {
         uiView.textColor = textColor
         
-        // Convert Decimal to Digit Buffer (String)
-        let magnitude = abs(value)
-        let scaled = magnitude * 100
-        let wholeNumber = NSDecimalNumber(decimal: scaled).stringValue
-        
+        let wholeNumber = CurrencyTextField.digitBuffer(for: value)
+
         if context.coordinator.digitBuffer != wholeNumber {
             context.coordinator.digitBuffer = wholeNumber
         }
@@ -122,6 +119,14 @@ struct CurrencyTextField: UIViewRepresentable {
         }
     }
     
+    /// Converts a value to the keypad's digit buffer: its magnitude in whole pence.
+    /// Rounds to the nearest penny so a value with sub-penny precision can't put a
+    /// decimal point in the buffer (which would make new digits append after it).
+    static func digitBuffer(for value: Decimal) -> String {
+        let pence = (abs(value) * 100).rounded(scale: 0, mode: .plain)
+        return NSDecimalNumber(decimal: pence).stringValue
+    }
+
     static func formattedText(value: Decimal, currencyCode: String, primaryIsNegative: Bool) -> String {
         let formatted = value.formatted(.currency(code: currencyCode))
         return primaryIsNegative ? "-" + formatted : formatted
@@ -196,7 +201,7 @@ struct CurrencyTextField: UIViewRepresentable {
                 onDeleteWhileEmpty?()
                 return
             }
-            
+
             // Deleting means the user is editing the existing amount, so later digits append to it.
             replacesOnNextInsert = false
             digitBuffer = String(digitBuffer.dropLast())

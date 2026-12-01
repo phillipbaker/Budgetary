@@ -160,7 +160,7 @@ struct BudgetView: View {
         
         return Binding(
             get: { assignedValues[key, default: AssignedValues(
-                primary: budgetRow.assigned[monthYear]?.assignedThisMonth.decimalValue ?? 0,
+                primary: budgetRow.assigned[monthYear]?.assignedThisMonth ?? 0,
                 secondary: 0,
                 operation: nil,
                 lastCommitted: 0,

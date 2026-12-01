@@ -52,6 +52,58 @@ struct CurrencyTextFieldTests {
         }
     }
 
+    // MARK: - digitBuffer(for:)
+
+    @Suite("digitBuffer")
+    @MainActor
+    struct DigitBufferTests {
+
+        @Test func exactValueBecomesWholePence() {
+            #expect(CurrencyTextField.digitBuffer(for: 1.11) == "111")
+        }
+
+        @Test func zeroIsZero() {
+            #expect(CurrencyTextField.digitBuffer(for: 0) == "0")
+        }
+
+        @Test func negativeUsesMagnitude() {
+            #expect(CurrencyTextField.digitBuffer(for: -8.05) == "805")
+        }
+
+        /// Regression: a Double-derived value like 0.5600000000000001 used to give a buffer of
+        /// "56.00000000000001", so typed digits were appended after its decimal point.
+        @Test(arguments: [0.56, 0.69, 8.05, 1.11])
+        func doubleDerivedValueRoundsToWholePence(_ double: Double) {
+            let lossy = Decimal(double)
+            let buffer = CurrencyTextField.digitBuffer(for: lossy)
+            #expect(!buffer.contains("."))
+            #expect(buffer == NSDecimalNumber(decimal: Decimal(string: String(double))! * 100).stringValue)
+        }
+
+        @Test func typingAfterSeedingFromLossyValueShiftsDigits() {
+            var value = Decimal(0.56)
+            let coordinator = CurrencyTextField.Coordinator(
+                value: Binding(get: { value }, set: { value = $0 }),
+                onSubmit: {},
+                onTextChanged: nil
+            )
+            coordinator.digitBuffer = CurrencyTextField.digitBuffer(for: value)
+            coordinator.insert("1")
+            #expect(value == Decimal(string: "5.61"))
+        }
+    }
+
+    // MARK: - String.decimalValue
+
+    @Suite("String.decimalValue")
+    struct StringDecimalValueTests {
+
+        @Test(arguments: ["0.56", "0.69", "8.05", "1.11"])
+        func parsesExactly(_ text: String) {
+            #expect(text.decimalValue == Decimal(string: text))
+        }
+    }
+
     // MARK: - Coordinator: insert
 
     @Suite("Coordinator insert")
