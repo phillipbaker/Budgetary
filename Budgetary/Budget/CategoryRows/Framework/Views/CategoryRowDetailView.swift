@@ -18,7 +18,7 @@ struct CategoryRowDetailView: View {
                 Text(category.name)
                 HStack {
                     Text("Assigned")
-                    NumberView(number: category.assigned[monthYear]?.assignedThisMonth ?? "0.00")
+                    NumberView(number: (category.assigned[monthYear]?.assignedThisMonth ?? 0).formatted(.currency(code: "GBP")))
                         .fontWeight(.medium)
                 }
                 HStack {

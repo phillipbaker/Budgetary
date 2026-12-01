@@ -31,7 +31,7 @@ extension CategoryPreview: @unchecked Sendable {
         notes: "",
         isHidden: false,
         assigned: [.sep2024: CategoryAssignedPresentation(
-            assignedThisMonth: "£90[:]",
+            assignedThisMonth: 90,
             assignedLastMonth: "",
             averageAssigned: "",
             spentLastMonth: "",

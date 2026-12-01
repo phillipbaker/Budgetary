@@ -5,8 +5,11 @@
 //  Created by Phillip Baker on 01/12/2025.
 //
 
+import Foundation
+
 public protocol AssignedPresentation: Equatable, Sendable {
-    var assignedThisMonth: String { get }
+    /// Kept as a Decimal (formatted in the view) so editing can start from the exact amount.
+    var assignedThisMonth: Decimal { get }
     var assignedLastMonth: String { get }
     var averageAssigned: String { get }
     var valueLastMonth: String { get }
