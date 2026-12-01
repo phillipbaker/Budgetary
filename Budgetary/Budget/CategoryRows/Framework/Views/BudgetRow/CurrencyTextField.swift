@@ -146,6 +146,9 @@ struct CurrencyTextField: UIViewRepresentable {
         weak var hostingController: UIHostingController<AssignMoneyKeyboard>?
         
         var digitBuffer: String = "0"
+        /// Set when the field starts editing so the first digit typed replaces the
+        /// existing amount instead of being appended to it.
+        var replacesOnNextInsert = false
 
         init(
             value: Binding<Decimal>,
@@ -163,13 +166,18 @@ struct CurrencyTextField: UIViewRepresentable {
             let filtered = newText.filter(\.isWholeNumber)
             guard !filtered.isEmpty else { return }
 
-            if digitBuffer == "0" {
+            if replacesOnNextInsert || digitBuffer == "0" {
                 digitBuffer = filtered
             } else {
                 digitBuffer += filtered
             }
+            replacesOnNextInsert = false
 
             updateValueFromBuffer()
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            replacesOnNextInsert = true
         }
 
 
@@ -189,6 +197,8 @@ struct CurrencyTextField: UIViewRepresentable {
                 return
             }
             
+            // Deleting means the user is editing the existing amount, so later digits append to it.
+            replacesOnNextInsert = false
             digitBuffer = String(digitBuffer.dropLast())
             
             if digitBuffer.isEmpty {
