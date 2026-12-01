@@ -246,6 +246,31 @@ struct CurrencyTextFieldTests {
             #expect(value() == 0)
         }
 
+        /// Regression: tapping into a field showing £1.11 and typing 9 used to give £11.19.
+        @Test func firstDigitAfterBeginEditingReplacesExistingValue() {
+            let (coordinator, value) = makeCoordinator()
+            coordinator.insert("1")
+            coordinator.insert("1")
+            coordinator.insert("1")
+            #expect(value() == Decimal(string: "1.11"))
+
+            coordinator.textFieldDidBeginEditing(UITextField())
+            coordinator.insert("9")
+            #expect(value() == Decimal(string: "0.09"))
+            coordinator.insert("5")
+            #expect(value() == Decimal(string: "0.95"))
+        }
+
+        @Test func deleteAfterBeginEditingEditsExistingValue() {
+            let (coordinator, value) = makeCoordinator()
+            coordinator.digitBuffer = "111"
+            coordinator.textFieldDidBeginEditing(UITextField())
+            coordinator.deleteKeyTapped()
+            #expect(value() == Decimal(string: "0.11"))
+            coordinator.insert("5")
+            #expect(value() == Decimal(string: "1.15"))
+        }
+
         @Test func acceptsNewInputAfterFullDelete() {
             let (coordinator, value) = makeCoordinator()
             coordinator.insert("5")
