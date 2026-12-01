@@ -42,6 +42,20 @@ struct ActivityTests {
         #expect(activity.creditTotal == 0)
     }
 
+    @Test("A card charge paid from the card's credit balance is cash activity")
+    func chargePaidFromCreditIsCash() {
+        let charge = transaction(.outflow(40), on: card)
+        let activity = Activity(
+            transactions: [charge, transaction(.outflow(30), on: card)],
+            creditCardAccountIDs: [card.id],
+            cashSpentFromCredit: [charge.id: 25]
+        )
+
+        #expect(activity.cashTotal == -25)
+        #expect(activity.creditTotal == -45)
+        #expect(activity.total == -70)
+    }
+
     func transaction(_ amount: Amount, on account: TransactionAccount) -> BudgetTransaction {
         BudgetTransaction(
             id: ID<BudgetTransaction>(),

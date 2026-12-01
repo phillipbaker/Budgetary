@@ -23,6 +23,7 @@ extension BudgetTransaction {
     var isInflow: Bool { if case .inflow = amount { true } else { false } }
     var isTransfer: Bool { if case .transfer = payee?.type { true } else { false } }
     
+    var isCharge: Bool { !isInflow && !isTransfer }
     var isPayment: Bool { isInflow && isTransfer }
     var isRefund: Bool { isInflow && !isTransfer }
 }
