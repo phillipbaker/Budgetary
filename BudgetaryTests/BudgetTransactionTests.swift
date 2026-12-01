@@ -15,17 +15,18 @@ struct BudgetTransactionTests {
         let description: String
         let amount: Amount
         let isTransfer: Bool
+        let isCharge: Bool
         let isPayment: Bool
         let isRefund: Bool
 
         var testDescription: String { description }
     }
 
-    @Test("Tells payments and refunds apart from charges and transfers out", arguments: [
-        KindCase(description: "A charge", amount: .outflow(40), isTransfer: false, isPayment: false, isRefund: false),
-        KindCase(description: "A refund", amount: .inflow(40), isTransfer: false, isPayment: false, isRefund: true),
-        KindCase(description: "A payment", amount: .inflow(40), isTransfer: true, isPayment: true, isRefund: false),
-        KindCase(description: "A transfer out", amount: .outflow(40), isTransfer: true, isPayment: false, isRefund: false)
+    @Test("Tells charges, payments, refunds and transfers out apart", arguments: [
+        KindCase(description: "A charge", amount: .outflow(40), isTransfer: false, isCharge: true, isPayment: false, isRefund: false),
+        KindCase(description: "A refund", amount: .inflow(40), isTransfer: false, isCharge: false, isPayment: false, isRefund: true),
+        KindCase(description: "A payment", amount: .inflow(40), isTransfer: true, isCharge: false, isPayment: true, isRefund: false),
+        KindCase(description: "A transfer out", amount: .outflow(40), isTransfer: true, isCharge: false, isPayment: false, isRefund: false)
     ])
     func classifiesTransaction(_ testCase: KindCase) {
         let payee: Payee = testCase.isTransfer
@@ -44,6 +45,7 @@ struct BudgetTransactionTests {
         )
 
         #expect(transaction.isTransfer == testCase.isTransfer)
+        #expect(transaction.isCharge == testCase.isCharge)
         #expect(transaction.isPayment == testCase.isPayment)
         #expect(transaction.isRefund == testCase.isRefund)
     }

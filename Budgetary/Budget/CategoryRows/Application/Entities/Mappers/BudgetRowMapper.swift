@@ -37,6 +37,19 @@ public final class BudgetRowMapper: Sendable {
                 .map { ID<TransactionAccount>($0.id) }
         )
 
+        // MARK: Cash Spent From Credit
+
+        let startingBalanceByAccount: [UUID: Decimal] = Dictionary(
+            data.budgetAccountsPlain.map { ($0.id.rawValue, $0.startingBalance) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        let cashSpentFromCredit = cashSpentFromCredit(
+            in: transactions,
+            creditCardAccountIDs: creditCardAccountIDs,
+            startingBalanceByAccount: startingBalanceByAccount
+        )
+
         // MARK: Category Group Rows
 
         let transactionsByCategory = Dictionary(
@@ -48,6 +61,7 @@ public final class BudgetRowMapper: Sendable {
             categoryGroupsPlain: data.categoryGroupsPlain,
             using: transactionsByCategory,
             creditCardAccountIDs: creditCardAccountIDs,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         )
         
@@ -68,6 +82,7 @@ public final class BudgetRowMapper: Sendable {
         let uncategorizedActivity = activity(
             from: uncategorizedTransactions,
             creditCardAccountIDs: creditCardAccountIDs,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         )
 
@@ -82,17 +97,13 @@ public final class BudgetRowMapper: Sendable {
         )
         
         // MARK: Ready to Assign
-        
-        let startingBalanceByAccount: [UUID: Decimal] = Dictionary(
-            data.budgetAccountsPlain.map { ($0.id.rawValue, $0.startingBalance) },
-            uniquingKeysWith: { first, _ in first }
-        )
 
         let creditCardPaymentRows = map(
             paymentsPlain: data.creditCardPaymentGroupPlain.cardPayments,
             using: transactions,
             startingBalanceByAccount: startingBalanceByAccount,
             availableByCategory: availableByCategory,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         )
 
@@ -102,6 +113,7 @@ public final class BudgetRowMapper: Sendable {
         let inflows = activity(
             from: readyToAssignID.flatMap { transactionsByCategory[$0] } ?? [],
             creditCardAccountIDs: creditCardAccountIDs,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         ).mapValues(\.total)
         
@@ -228,18 +240,19 @@ public final class BudgetRowMapper: Sendable {
         )
     }
     
-    func map(paymentsPlain: [CreditCardPaymentPlain], using transactions: [BudgetTransaction], startingBalanceByAccount: [UUID: Decimal], availableByCategory: AvailableByCategory, in budgetRange: ClosedRange<MonthYear>) -> [CreditCardPaymentRow] {
+    func map(paymentsPlain: [CreditCardPaymentPlain], using transactions: [BudgetTransaction], startingBalanceByAccount: [UUID: Decimal], availableByCategory: AvailableByCategory, cashSpentFromCredit: [ID<BudgetTransaction>: Decimal], in budgetRange: ClosedRange<MonthYear>) -> [CreditCardPaymentRow] {
         paymentsPlain.map { cardPayment in
-            map(paymentPlain: cardPayment, using: transactions, startingBalance: startingBalanceByAccount[cardPayment.accountID] ?? 0, availableByCategory: availableByCategory, in: budgetRange)
+            map(paymentPlain: cardPayment, using: transactions, startingBalance: startingBalanceByAccount[cardPayment.accountID] ?? 0, availableByCategory: availableByCategory, cashSpentFromCredit: cashSpentFromCredit, in: budgetRange)
         }
     }
 
-    func map(paymentPlain: CreditCardPaymentPlain, using transactions: [BudgetTransaction], startingBalance: Decimal, availableByCategory: AvailableByCategory, in budgetRange: ClosedRange<MonthYear>) -> CreditCardPaymentRow {
+    func map(paymentPlain: CreditCardPaymentPlain, using transactions: [BudgetTransaction], startingBalance: Decimal, availableByCategory: AvailableByCategory, cashSpentFromCredit: [ID<BudgetTransaction>: Decimal], in budgetRange: ClosedRange<MonthYear>) -> CreditCardPaymentRow {
         let activity = activity(
             for: paymentPlain,
             using: transactions,
             startingBalance: startingBalance,
             availableByCategory: availableByCategory,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         )
         
@@ -298,6 +311,7 @@ public final class BudgetRowMapper: Sendable {
         using transactions: [BudgetTransaction],
         startingBalance: Decimal,
         availableByCategory: AvailableByCategory,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> [MonthYear: CreditCardActivity] {
         
@@ -324,10 +338,14 @@ public final class BudgetRowMapper: Sendable {
                 .mappedToMagnitudes
                 .reduced
             
+            // Net card spending in each category. A charge's part paid from the card's
+            // credit balance is cash spending, so the card owes nothing for it.
             let spendingByCategory = Dictionary(
                 grouping: spendingTransactions,
                 by: { $0.category }
-            ).mapValues { -$0.netAmount }
+            ).mapValues { transactions in
+                -transactions.netAmount - transactions.compactMap { cashSpentFromCredit[$0.id] }.reduced
+            }
             
             var fundedSpending: Decimal = 0.00
             var netRefunds: Decimal = 0.00
@@ -441,12 +459,43 @@ public final class BudgetRowMapper: Sendable {
         return available
     }
     
+    // MARK: Cash Spent From Credit
+
+    /// For each card charge, the part paid from the card's credit balance. Walks each
+    /// card's transactions in `cardOrder` from its starting balance, as the payment row does.
+    func cashSpentFromCredit(
+        in transactions: [BudgetTransaction],
+        creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        startingBalanceByAccount: [UUID: Decimal]
+    ) -> [ID<BudgetTransaction>: Decimal] {
+        let transactionsByCard = Dictionary(
+            grouping: transactions.filter { creditCardAccountIDs.contains($0.account.id) },
+            by: \.account.id
+        )
+        var cashSpent: [ID<BudgetTransaction>: Decimal] = [:]
+
+        for (accountID, cardTransactions) in transactionsByCard {
+            var balance = startingBalanceByAccount[accountID.rawValue] ?? 0  // positive while in credit
+
+            for transaction in cardTransactions.sorted(by: cardOrder) {
+                if transaction.isCharge {
+                    let fromCredit = min(transaction.amount.magnitude, max(balance, 0))
+                    if fromCredit > 0 { cashSpent[transaction.id] = fromCredit }
+                }
+                balance += transaction.amount.signedValue
+            }
+        }
+        return cashSpent
+    }
+
+
     // MARK: - Category Groups Plain -> Rows
     
     func map(
         categoryGroupsPlain: [CategoryGroupPlain],
         using transactionsByCategory: TransactionsByCategory,
         creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> [CategoryGroupRow] {
         categoryGroupsPlain.map { categoryGroupPlain in
@@ -454,6 +503,7 @@ public final class BudgetRowMapper: Sendable {
                 categoryGroupPlain: categoryGroupPlain,
                 using: transactionsByCategory,
                 creditCardAccountIDs: creditCardAccountIDs,
+                cashSpentFromCredit: cashSpentFromCredit,
                 in: budgetRange
             )
         }
@@ -463,12 +513,14 @@ public final class BudgetRowMapper: Sendable {
         categoryGroupPlain: CategoryGroupPlain,
         using transactionsByCategory: TransactionsByCategory,
         creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> CategoryGroupRow {
         let categories = map(
             categoriesPlain: categoryGroupPlain.categories,
             using: transactionsByCategory,
             creditCardAccountIDs: creditCardAccountIDs,
+            cashSpentFromCredit: cashSpentFromCredit,
             in: budgetRange
         )
         
@@ -495,10 +547,11 @@ public final class BudgetRowMapper: Sendable {
         categoriesPlain: [CategoryPlain],
         using transactionsByCategory: TransactionsByCategory,
         creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> [CategoryRow] {
         categoriesPlain.map { categoryPlain in
-            map(categoryPlain: categoryPlain, using: transactionsByCategory, creditCardAccountIDs: creditCardAccountIDs, in: budgetRange)
+            map(categoryPlain: categoryPlain, using: transactionsByCategory, creditCardAccountIDs: creditCardAccountIDs, cashSpentFromCredit: cashSpentFromCredit, in: budgetRange)
         }
     }
     
@@ -506,10 +559,11 @@ public final class BudgetRowMapper: Sendable {
         categoryPlain: CategoryPlain,
         using transactionsByCategory: TransactionsByCategory,
         creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> CategoryRow {
         let transactions = transactionsByCategory[ID<TransactionCategory>(categoryPlain.id)] ?? []
-        let activity = activity(from: transactions, creditCardAccountIDs: creditCardAccountIDs, in: budgetRange)
+        let activity = activity(from: transactions, creditCardAccountIDs: creditCardAccountIDs, cashSpentFromCredit: cashSpentFromCredit, in: budgetRange)
 
         return CategoryRow(
             id: ID<CategoryRow>(categoryPlain.id),
@@ -561,6 +615,7 @@ public final class BudgetRowMapper: Sendable {
     func activity(
         from transactions: [BudgetTransaction],
         creditCardAccountIDs: Set<ID<TransactionAccount>>,
+        cashSpentFromCredit: [ID<BudgetTransaction>: Decimal],
         in budgetRange: ClosedRange<MonthYear>
     ) -> [MonthYear: Activity] {
         let transactionsByMonth = Dictionary(grouping: transactions) { MonthYear(from: $0.date) }
@@ -570,7 +625,8 @@ public final class BudgetRowMapper: Sendable {
         for monthYear in budgetRange {
             activity[monthYear] = Activity(
                 transactions: transactionsByMonth[monthYear] ?? [],
-                creditCardAccountIDs: creditCardAccountIDs
+                creditCardAccountIDs: creditCardAccountIDs,
+                cashSpentFromCredit: cashSpentFromCredit
             )
         }
         return activity

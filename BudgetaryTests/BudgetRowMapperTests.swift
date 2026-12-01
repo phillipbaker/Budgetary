@@ -226,6 +226,68 @@ struct BudgetRowMapperTests {
             case groceries
         }
         
+        // MARK: - Spending a card's credit balance
+
+        // A refund in Kids Clothes leaves the card £60 in credit, then a £40 Groceries charge
+        // spends that credit. The card owes nothing, so the charge is cash spending.
+
+        @Test("A charge that spends the card's credit balance is cash overspending when unfunded")
+        func chargeFromCreditIsCashOverspending() throws {
+            let budget = cardBudget([.refund(60, october, day: 10, in: .kidsClothes), .charge(40, october, day: 20)])
+            let groceries = try #require(categoryAvailable("Groceries", in: budget, october))
+            let nextMonth = try #require(budget.readyToAssign[november])
+
+            #expect(groceries.cashOverspending == 40)
+            #expect(groceries.creditOverspending == 0)
+            #expect(paymentAvailable(in: budget, october) == 0)
+            #expect(nextMonth.cashOverspendingLastMonth == 40)
+            #expect(nextMonth.readyToAssignThisMonth == 160)
+        }
+
+        @Test("A funded charge that spends the card's credit balance moves nothing to the payment row")
+        func fundedChargeFromCreditIsNotMovedToPaymentRow() throws {
+            let budget = cardBudget(
+                [.refund(60, october, day: 10, in: .kidsClothes), .charge(40, october, day: 20)],
+                groceriesAssigned: [october: 40]
+            )
+            let groceries = try #require(categoryAvailable("Groceries", in: budget, october))
+            let payment = try #require(budget.creditCardPaymentGroup.creditCardPayments.first?.activity[october])
+
+            #expect(groceries.total == 0)
+            #expect(groceries.cashOverspending == 0)
+            #expect(payment.fundedSpending == 0)
+            #expect(paymentAvailable(in: budget, october) == 0)
+            #expect(budget.readyToAssign[october]?.readyToAssignThisMonth == 160)
+            #expect(budget.readyToAssign[november]?.readyToAssignThisMonth == 160)
+        }
+
+        @Test("Only the part of a charge beyond the card's credit balance is funded on the card")
+        func chargeBeyondCreditIsPartlyFunded() throws {
+            // £10 of credit pays part of the £40 charge, so the card owes £30.
+            let budget = cardBudget(
+                [.refund(10, october, day: 10, in: .kidsClothes), .charge(40, october, day: 20)],
+                groceriesAssigned: [october: 40]
+            )
+            let groceries = try #require(categoryAvailable("Groceries", in: budget, october))
+            let payment = try #require(budget.creditCardPaymentGroup.creditCardPayments.first?.activity[october])
+
+            #expect(groceries.cashActivityThisMonth == -10)
+            #expect(groceries.creditActivityThisMonth == -30)
+            #expect(groceries.total == 0)
+            #expect(payment.fundedSpending == 30)
+            #expect(paymentAvailable(in: budget, october) == 30)
+            #expect(budget.readyToAssign[november]?.readyToAssignThisMonth == 160)
+        }
+
+        @Test("A charge before a refund is credit spending")
+        func chargeBeforeRefundIsCredit() throws {
+            let budget = cardBudget([.charge(40, october, day: 10), .refund(60, october, day: 20, in: .kidsClothes)])
+            let groceries = try #require(categoryAvailable("Groceries", in: budget, october))
+
+            #expect(groceries.cashOverspending == 0)
+            #expect(groceries.creditOverspending == 40)
+        }
+
         /// A November purchase, in cash or on the card, with a category or uncategorized.
         enum Spending {
             case cash(Decimal, SpendingCategory?)
@@ -276,10 +338,15 @@ struct BudgetRowMapperTests {
             return mapper.mapBudgetData(from: data)
         }
 
-        /// A transaction on the card in Groceries, or a payment from checking to the card.
+        enum CardCategory {
+            case groceries
+            case kidsClothes
+        }
+
+        /// A transaction on the card, in Groceries unless given, or a payment from checking to the card.
         enum CardTransaction {
-            case charge(Decimal, MonthYear, day: Int = 15)
-            case refund(Decimal, MonthYear, day: Int = 15)
+            case charge(Decimal, MonthYear, day: Int = 15, in: CardCategory = .groceries)
+            case refund(Decimal, MonthYear, day: Int = 15, in: CardCategory = .groceries)
             case payment(Decimal, MonthYear, day: Int = 15)
         }
 
@@ -294,16 +361,24 @@ struct BudgetRowMapperTests {
             let toCard = Plain.payee("Credit Card", type: .transfer(cardID))
             let readyToAssign = Plain.category("Ready to Assign")
             let groceries = Plain.category("Groceries", assigned: groceriesAssigned)
+            let kidsClothes = Plain.category("Kids Clothes")
+
+            func category(_ category: CardCategory) -> CategoryPlain {
+                switch category {
+                case .groceries: groceries
+                case .kidsClothes: kidsClothes
+                }
+            }
 
             var checkingTransactions = [Plain.transaction(.inflow(200), payee: employer, category: readyToAssign, in: october)]
             var cardSide: [TransactionPlain] = []
 
             for transaction in cardTransactions {
                 switch transaction {
-                case let .charge(amount, monthYear, day):
-                    cardSide.append(Plain.transaction(.outflow(amount), payee: shop, category: groceries, in: monthYear, day: day))
-                case let .refund(amount, monthYear, day):
-                    cardSide.append(Plain.transaction(.inflow(amount), payee: shop, category: groceries, in: monthYear, day: day))
+                case let .charge(amount, monthYear, day, spendingCategory):
+                    cardSide.append(Plain.transaction(.outflow(amount), payee: shop, category: category(spendingCategory), in: monthYear, day: day))
+                case let .refund(amount, monthYear, day, spendingCategory):
+                    cardSide.append(Plain.transaction(.inflow(amount), payee: shop, category: category(spendingCategory), in: monthYear, day: day))
                 case let .payment(amount, monthYear, day):
                     cardSide.append(Plain.transaction(.inflow(amount), payee: fromChecking, in: monthYear, day: day))
                     checkingTransactions.append(Plain.transaction(.outflow(amount), payee: toCard, in: monthYear, day: day))
@@ -318,7 +393,7 @@ struct BudgetRowMapperTests {
                 ],
                 categoryGroups: [
                     Plain.categoryGroup("Inflow", kind: .inflow, categories: [readyToAssign]),
-                    Plain.categoryGroup("Spending", categories: [groceries])
+                    Plain.categoryGroup("Spending", categories: [groceries, kidsClothes])
                 ],
                 cardPayments: [Plain.cardPayment("Credit Card", accountID: cardID)]
             )
@@ -328,6 +403,10 @@ struct BudgetRowMapperTests {
 
         func paymentAvailable(in budget: BudgetData, _ monthYear: MonthYear) -> Decimal? {
             budget.creditCardPaymentGroup.creditCardPayments.first?.available[monthYear]?.total
+        }
+
+        func categoryAvailable(_ name: String, in budget: BudgetData, _ monthYear: MonthYear) -> Available? {
+            budget.categoryGroups.flatMap(\.categories).first { $0.name == name }?.available[monthYear]
         }
     }
 
@@ -815,6 +894,11 @@ struct BudgetRowMapperTests {
                 using: transactions,
                 startingBalance: startingBalance,
                 availableByCategory: availableByCategory,
+                cashSpentFromCredit: mapper.cashSpentFromCredit(
+                    in: transactions,
+                    creditCardAccountIDs: [card.id],
+                    startingBalanceByAccount: [card.id.rawValue: startingBalance]
+                ),
                 in: months
             )
         }
